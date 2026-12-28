@@ -109,7 +109,7 @@ Possible `phase` values: `idle`, `scrolling`, `sticky`, `standby`.
 
 ### Recent messages
 
-ticker keeps every message of the last hour in memory. The **Recent** submenu lists them with their arrival time and without control codes. Clicking an entry copies its text. Messages that were dropped from a full queue are listed as well.
+ticker keeps the messages of the last hour in memory, at most 50. The **Recent** submenu lists them with their arrival time and without control codes. Clicking an entry copies its text. Messages that were dropped from a full queue are listed as well.
 
 A message counts as unseen until the menu is opened or its sticky pause is acknowledged by a click. While there are unseen messages, the idle icon shows a red dot (in the pill style, their number). The list is empty after a restart.
 
@@ -134,7 +134,7 @@ ticker --end backup --fail                    # failed, shows a red cross for 10
 | `ok` | A green check |
 | `fail` | A red cross that blinks three times; also adds "NAME failed" to Recent |
 
-`--color` takes any LED color and defaults to the base color. `--for` sets the deadline as `90s`, `30m` or `2h` (default 30 minutes). An activity that reaches its deadline without `--end` disappears and adds "NAME timed out" to Recent. Beginning a name that already runs restarts it.
+`--color` takes any LED color and defaults to the base color. With `transparentColor` set to `auto` in the classic style, macOS tints the animation like the rest of the display and the colors are ignored. `--for` sets the deadline as `90s`, `30m` or `2h` (default 30 minutes). An activity that reaches its deadline without `--end` disappears and adds "NAME timed out" to Recent. Beginning a name that already runs restarts it.
 
 With several activities the icon shows one of them, in this order: waiting, failed, done, running. Among equals the latest change wins. The menu lists all activities with their state and running time, and clicking one removes it.
 
@@ -232,7 +232,7 @@ Click the ticker to access:
 - Running activities are listed below. Clicking one removes it.
 - **Clear queue** — discard all pending messages
 - **Pause / Resume** — freeze animation
-- **Color** — base color in transparent mode; *Adaptive* leaves the tinting to macOS, which follows light/dark but ignores all colors
+- **Color** — base color in transparent mode and in the pill style; *Adaptive* leaves the tinting to macOS, which follows light/dark but ignores all colors
 - **Pill** switches between the pill and the classic style.
 - **Ticker** — toggle the LED display on/off (the app keeps running)
 - **Quit**
@@ -259,7 +259,7 @@ Click the ticker to access:
 
 | Key | Description |
 |---|---|
-| `tickerEnabled` | Show the LED display (default `true`). When `false`, messages are accepted but not displayed — the app keeps running |
+| `tickerEnabled` | Show the LED display (default `true`). When `false`, messages and activities are rejected with the reply `disabled` — the app keeps running |
 | `defaultColor` | LED color: `amber` `green` `red` `white` `yellow` `blue` |
 | `defaultWidth` | Visible character columns (default 20) |
 | `scrollSpeed` | Seconds per pixel column (default 0.05) |
@@ -272,7 +272,7 @@ Click the ticker to access:
 
 ### Pill style
 
-With `"style": "pill"` the display is a black capsule 22 pt high, the height macOS gives a menu bar item. The LEDs sit on a finer grid (2 pt instead of 3 pt) so all eight rows fit inside. At rest the pill shows the arrow, followed by the number of unseen recent messages if there are any. For a message it grows to the left in 0.3 s, and it shrinks back when no other message is waiting. The **Color** menu sets the LED color. *Adaptive* uses `defaultColor`, because the black background leaves nothing for macOS to tint.
+With `"style": "pill"` the display is a black capsule 22 pt high, the height macOS gives a menu bar item. The LEDs sit on a finer grid (2 pt instead of 3 pt) so all eight rows fit inside. At rest the pill shows the arrow, followed by the number of unseen recent messages if there are any. For a message it grows to the left in six steps (0.3 s at the default speed), and it shrinks back when no other message is waiting. The **Color** menu sets the LED color. *Adaptive* uses `defaultColor`, because the black background leaves nothing for macOS to tint.
 
 The status items to the left move while the pill opens and closes. macOS updates their positions a moment after the width changes, so the pill may jump briefly.
 

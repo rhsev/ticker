@@ -4,9 +4,11 @@
 
 A menu bar app runs permanently in the background, so the rendering approach matters. CoreText would work, but it brings font loading, glyph metrics, and subpixel rasterization to something that runs at 20 fps.
 
-The alternative: a bitmap table. Every character is stored as six bytes in a `[Character: [UInt8]]` dictionary, derived from the Adafruit GFX 5×7 font — a format originally designed for embedded LED matrix panels, which is the right level of detail for a small menu bar display. Each byte is one column of eight pixels, bit 0 at the top. Rendering a frame means a lookup and a few `NSBezierPath` calls. The LED matrix aesthetic is a consequence of this approach, not the starting point.
+The alternative: a bitmap table. Every character is stored as six bytes in a `[Character: [UInt8]]` dictionary, derived from the Adafruit GFX 5×7 font — a format originally designed for embedded LED matrix panels, which is the right level of detail for a small menu bar display. Each byte is one column of eight pixels, bit 0 at the top. Rendering a frame means a lookup and a loop that writes the dots straight into a small RGBA buffer. The LED matrix aesthetic is a consequence of this approach, not the starting point.
 
-The off-LEDs are not black. They use a dark amber `(0.15, 0.11, 0.0)` to simulate the faintly visible unlit dots of a physical LED panel.
+The off-LEDs are not black. They use a dark amber `(0.15, 0.11, 0.0)` to simulate the faintly visible unlit dots of a physical LED panel. In the pill style an unlit dot glows at 14 % of its column's color.
+
+A column can also carry a brightness per row. The renderer then blends each dot between its off and on color. The activity animations use this to fade one 5×5 shape into the next.
 
 ## 6-columns per glyph
 
