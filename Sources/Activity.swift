@@ -21,6 +21,7 @@ struct Activity {
     let started:    Date
     var stateSince: Date
     var deadline:   Date
+    let lifetime:   TimeInterval         // as given at begin
 }
 
 final class ActivityBoard {
@@ -30,10 +31,12 @@ final class ActivityBoard {
 
     /// Starts an activity. Beginning a name that is already there restarts it.
     func begin(_ name: String, color: LEDColor?, lifetime: TimeInterval?, now: Date = Date()) {
-        let deadline = now.addingTimeInterval(lifetime ?? activityDefaultLifetime)
+        // A lifetime of zero or less would expire at once; use the default.
+        let life = lifetime.flatMap { $0 > 0 ? $0 : nil } ?? activityDefaultLifetime
         items.removeAll { $0.name == name }
         items.append(Activity(name: name, color: color, state: .running,
-                              started: now, stateSince: now, deadline: deadline))
+                              started: now, stateSince: now,
+                              deadline: now.addingTimeInterval(life), lifetime: life))
     }
 
     /// Changes the state of a running activity; an unknown name begins one.
@@ -43,11 +46,15 @@ final class ActivityBoard {
             set(name, state: state, color: nil, now: now)
             return
         }
+        let wasResult = items[i].state == .ok || items[i].state == .fail
         if items[i].state != state { items[i].stateSince = now }
         items[i].state = state
         if let c = color { items[i].color = c }
         if state == .ok || state == .fail {
             items[i].deadline = now.addingTimeInterval(activityResultHold)
+        } else if wasResult {
+            // Back to work after an end: the short result deadline no longer applies.
+            items[i].deadline = now.addingTimeInterval(items[i].lifetime)
         }
     }
 
@@ -125,7 +132,9 @@ private func morph(_ a: [Double], _ b: [Double], _ p: Double) -> [Double] {
 
 /// The 5×5 brightness grid (0…1, row by row) for an activity at `now`.
 func activityFrame(_ a: Activity, now: Date = Date()) -> [Double] {
-    let t = now.timeIntervalSince(a.stateSince)
+    // Never negative: the wall clock can step back (time sync after wake),
+    // and a negative step would index before the first shape.
+    let t = max(0, now.timeIntervalSince(a.stateSince))
     switch a.state {
     case .running:
         let period = holdTime + morphTime

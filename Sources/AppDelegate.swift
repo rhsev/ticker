@@ -169,13 +169,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
+        pruneActivities()       // before Recent is built, so a timeout shows up in it
 
         let recentItem = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
         recentItem.submenu = buildRecentMenu()
         menu.addItem(recentItem)
         menu.addItem(.separator())
 
-        activities.prune()
         if !activities.isEmpty {
             for a in activities.items {
                 let mins  = Int(Date().timeIntervalSince(a.started) / 60)
@@ -292,13 +292,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return "ok"
     }
 
+    /// Drops activities past their deadline and notes the ones that never ended.
+    private func pruneActivities() {
+        let timedOut = activities.prune()
+        guard !timedOut.isEmpty else { return }
+        for a in timedOut { recent.add("\(a.name) timed out") }
+        refreshBadge()
+    }
+
     /// One animation frame while idle. Returns false when nothing is left to animate.
     private func animateActivities() -> Bool {
-        let timedOut = activities.prune()
-        if !timedOut.isEmpty {
-            for a in timedOut { recent.add("\(a.name) timed out") }
-            refreshBadge()
-        }
+        pruneActivities()
         guard !activities.isEmpty else { return false }
         drawIdle()
         idleRendered = false        // the next setIdle must draw again

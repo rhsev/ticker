@@ -64,7 +64,7 @@ if CommandLine.arguments.count > 1 {
         }
         var lifetime: Double?
         if let f = value(for: ["--for"]) {
-            guard let secs = parseLifetime(f) else {
+            guard let secs = parseLifetime(f), secs > 0 else {
                 fputs("ticker: --for takes a duration such as 90s, 30m or 2h\n", stderr); exit(1)
             }
             lifetime = secs
