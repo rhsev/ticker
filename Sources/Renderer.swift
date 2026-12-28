@@ -159,13 +159,21 @@ func renderScrollFrame(columns: [ColoredColumn], offset: Int,
 }
 
 // ── Idle-Icon (< aus LED-Punkten) ─────────────────────────────────────────────
+//
+// With a badge, two more LED columns follow after a gap and light a 2×2 dot in
+// the top rows: there are unseen recent messages.
 
-func renderIdleIcon(color: LEDColor) -> NSImage {
-    let cols = FONT[Character("<")] ?? Array(repeating: 0, count: 5)
-    return renderFrame(columns:     cols.map { ColoredColumn(value: $0, color: color) },
+func renderIdleIcon(color: LEDColor, badge: Bool = false, badgeColor: LEDColor = .red) -> NSImage {
+    let glyph = FONT[Character("<")] ?? Array(repeating: 0, count: 5)
+    var cols  = glyph.prefix(5).map { ColoredColumn(value: $0, color: color) }
+    if badge {
+        cols.append(ColoredColumn(value: 0, color: color))
+        cols += Array(repeating: ColoredColumn(value: 0x03, color: badgeColor), count: 2)
+    }
+    return renderFrame(columns:     cols,
                        offset:      0,
-                       visibleCols: 5,
-                       width:       paddingH * 2 + 5 * colW - ledGap,
+                       visibleCols: cols.count,
+                       width:       paddingH * 2 + cols.count * colW - ledGap,
                        height:      renderTransparent ? imgHtransparent : imgH,
                        yPad:        renderTransparent ? paddingTop : paddingV)
 }

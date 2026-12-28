@@ -42,6 +42,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let queueLock = NSLock()
     private var interrupted: TickerMessage? = nil    // sehr-dringend unterbrochene Msg
 
+    // Recent messages and badge
+    private let recent = RecentLog()
+    private var expiryTimer: Timer?
+
     // ── Setup ──────────────────────────────────────────────────────────────────
 
     // Load config before a launch-time GetURL event arrives (it is delivered
@@ -136,6 +140,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func statusItemClicked() {
         if case .stickyWait(let cmd) = phase {
+            if let id = currentMsg?.recentID { recent.markSeen(id); refreshBadge() }
             if let cmd = cmd {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -145,7 +150,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             phase = .scrolling
             startTimer()
         } else {
+            recent.prune()
             statusItem.menu = buildMenu()
+            recent.markAllSeen()
+            refreshBadge()
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
         }
@@ -153,6 +161,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenu() -> NSMenu {
         let menu = NSMenu()
+
+        let recentItem = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
+        recentItem.submenu = buildRecentMenu()
+        menu.addItem(recentItem)
+        menu.addItem(.separator())
 
         // Ticker-Steuerung (nur wenn aktiv)
         if config.tickerEnabled {
@@ -189,6 +202,62 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(qi)
 
         return menu
+    }
+
+    /// Messages of the last hour, newest first. Unseen ones carry a dot;
+    /// clicking an entry copies its text.
+    private func buildRecentMenu() -> NSMenu {
+        let menu = NSMenu()
+        guard !recent.entries.isEmpty else {
+            let none = NSMenuItem(title: "No messages in the last hour", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+            return menu
+        }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "HH:mm"
+        for e in recent.entries {
+            let short = e.text.count > 70 ? String(e.text.prefix(69)) + "…" : e.text
+            let item  = NSMenuItem(title: "\(fmt.string(from: e.date))  \(short)",
+                                   action: #selector(copyRecent(_:)), keyEquivalent: "")
+            item.target            = self
+            item.representedObject = e.text
+            item.toolTip           = e.text.count > 70 ? e.text : nil
+            if !e.seen {
+                item.state      = .on
+                item.onStateImage = NSImage(systemSymbolName: "circle.fill",
+                                            accessibilityDescription: "unseen")?
+                    .withSymbolConfiguration(.init(pointSize: 6, weight: .regular))
+            }
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func copyRecent(_ sender: NSMenuItem) {
+        guard let text = sender.representedObject as? String else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    // ── Badge ──────────────────────────────────────────────────────────────────
+
+    /// Redraws the idle icon if the badge state changed and re-arms the
+    /// expiry timer for the oldest entry.
+    private func refreshBadge() {
+        recent.prune()
+        idleRendered = false
+        if case .idle = phase { setIdle() }
+
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        guard let due = recent.nextExpiry else { return }
+        let timer = Timer(fire: due, interval: 0, repeats: false) { [weak self] _ in
+            self?.refreshBadge()
+        }
+        timer.tolerance = 30
+        RunLoop.main.add(timer, forMode: .common)
+        expiryTimer = timer
     }
 
     private func buildColorMenu() -> NSMenu {
@@ -339,6 +408,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .getStatus, .quit:
             return "ok"   // bereits oben behandelt
         }
+
+        var msg = msg
+        msg.recentID = recent.add(msg.text)
+        refreshBadge()
 
         switch msg.priority {
         case .normal:
@@ -523,7 +596,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setIdle() {
         guard !idleRendered else { return }
         idleRendered = true
-        setImage(renderIdleIcon(color: currentIdleColor()))
+        setImage(renderIdleIcon(color: currentIdleColor(), badge: recent.hasUnseen))
     }
 
     // ── Queue ──────────────────────────────────────────────────────────────────

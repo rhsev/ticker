@@ -33,6 +33,7 @@ struct TickerMessage {
     let duration:       Double      // standby only
     let onClickCommand: String?
     let width:          Int?        // setWidth only
+    var recentID:       UUID? = nil // entry in the recent list, set on receipt
 }
 
 // ── Scroll-Stream ──────────────────────────────────────────────────────────────
