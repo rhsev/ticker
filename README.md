@@ -20,7 +20,11 @@ LED mode with black background:
 
 ![ticker demo](demo.gif)
 
-A third style, the pill, draws a rounded black capsule that leaves the menu bar visible above and below. It opens to the left for a message and closes again afterwards. See [Pill style](#pill-style).
+Pill style with a message, the number of unseen messages and a running activity:
+
+![ticker pill](pill.gif)
+
+The pill is a rounded black capsule that leaves the menu bar visible above and below. It opens to the left for a message and closes again afterwards. See [Pill style](#pill-style).
 
 Each character is stored as six 8-bit glyph columns, five pixels wide plus one gap column, derived from the classic Adafruit GFX 5×7 bitmap font. Scrolling advances the canvas by exactly one column per tick, so the animation is pixel-smooth without any font rendering, which keeps CPU load very low. The same bitmap font drives the display and the custom glyph system. Like a real LED matrix display.
 
