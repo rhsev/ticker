@@ -14,11 +14,7 @@ ticker --send "HELLO WORLD!"
 
 Transparent mode — adapts to your menu bar (default):
 
-![ticker transparent](screenshot_transparent.png)
-
-LED mode with black background:
-
-![ticker demo](demo.gif)
+![ticker transparent](transparent.gif)
 
 Pill style with a message, the number of unseen messages and a running activity:
 
