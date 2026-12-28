@@ -96,8 +96,8 @@ private let waitingShape = shape([".###.", "#...#", "..##.", ".....", "..#.."]) 
 private let okShape      = shape([".....", "....#", "...#.", "#.#..", ".#..."])   // ✓
 private let failShape    = shape(["#...#", ".#.#.", "..#..", ".#.#.", "#...#"])   // ✗
 
-private let holdTime  = 0.55     // a running shape stays this long
-private let morphTime = 0.45     // then fades into the next
+private let holdTime  = 0.05     // a running shape stays this long
+private let morphTime = 0.15     // then fades into the next
 private let stagger   = 0.5      // share of the morph spent waiting on distance
 
 /// Distance of each LED from the centre, 0…1.
