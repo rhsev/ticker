@@ -20,6 +20,8 @@ LED mode with black background:
 
 ![ticker demo](demo.gif)
 
+A third style, the pill, draws a rounded black capsule that leaves the menu bar visible above and below. It opens to the left for a message and closes again afterwards. See [Pill style](#pill-style).
+
 Each character is stored as six 8-bit glyph columns, five pixels wide plus one gap column, derived from the classic Adafruit GFX 5×7 bitmap font. Scrolling advances the canvas by exactly one column per tick, so the animation is pixel-smooth without any font rendering, which keeps CPU load very low. The same bitmap font drives the display and the custom glyph system. Like a real LED matrix display.
 
 For a technical deep-dive see [TECHNICAL.md](TECHNICAL.md).
@@ -100,10 +102,41 @@ ticker --quit            # quit the app
 `--status` returns:
 
 ```json
-{"phase":"scrolling","queue":2}
+{"phase":"scrolling","queue":2,"activities":1}
 ```
 
 Possible `phase` values: `idle`, `scrolling`, `sticky`, `standby`.
+
+### Recent messages
+
+ticker keeps every message of the last hour in memory. The **Recent** submenu lists them with their arrival time and without control codes. Clicking an entry copies its text. Messages that were dropped from a full queue are listed as well.
+
+A message counts as unseen until the menu is opened or its sticky pause is acknowledged by a click. While there are unseen messages, the idle icon shows a red dot (in the pill style, their number). The list is empty after a restart.
+
+---
+
+## Activities
+
+A script can show that something is running. While an activity runs, the idle icon shows a small 5×5 LED animation in place of the arrow.
+
+```bash
+ticker --begin backup --color blue --for 2h   # start
+ticker --state backup waiting                 # waiting for the user
+ticker --state backup running                 # back to work
+ticker --end backup                           # done, shows a green check for 10 s
+ticker --end backup --fail                    # failed, shows a red cross for 10 s
+```
+
+| State | Animation |
+|---|---|
+| `running` | Shapes that fade into each other from the centre |
+| `waiting` | A question mark that brightens and dims |
+| `ok` | A green check |
+| `fail` | A red cross that blinks three times; also adds "NAME failed" to Recent |
+
+`--color` takes any LED color and defaults to the base color. `--for` sets the deadline as `90s`, `30m` or `2h` (default 30 minutes). An activity that reaches its deadline without `--end` disappears and adds "NAME timed out" to Recent. Beginning a name that already runs restarts it.
+
+With several activities the icon shows one of them, in this order: waiting, failed, done, running. Among equals the latest change wins. The menu lists all activities with their state and running time, and clicking one removes it.
 
 ---
 
@@ -120,6 +153,7 @@ Control codes are embedded in the message text. They are not displayed.
 \c[white]    white
 \c[yellow]   yellow
 \c[black]    black
+\c[blue]     blue
 \c[]         back to the base color
 ```
 
@@ -192,11 +226,14 @@ ticker --send "DEPLOY DONE \p[3] RESTARTING..."
 
 ## Context menu
 
-Right-click the ticker to access:
+Click the ticker to access:
 
+- **Recent** lists the messages of the last hour. Clicking one copies it.
+- Running activities are listed below. Clicking one removes it.
 - **Clear queue** — discard all pending messages
 - **Pause / Resume** — freeze animation
 - **Color** — base color in transparent mode; *Adaptive* leaves the tinting to macOS, which follows light/dark but ignores all colors
+- **Pill** switches between the pill and the classic style.
 - **Ticker** — toggle the LED display on/off (the app keeps running)
 - **Quit**
 
@@ -223,14 +260,21 @@ Right-click the ticker to access:
 | Key | Description |
 |---|---|
 | `tickerEnabled` | Show the LED display (default `true`). When `false`, messages are accepted but not displayed — the app keeps running |
-| `defaultColor` | LED color: `amber` `green` `red` `white` `yellow` |
+| `defaultColor` | LED color: `amber` `green` `red` `white` `yellow` `blue` |
 | `defaultWidth` | Visible character columns (default 20) |
 | `scrollSpeed` | Seconds per pixel column (default 0.05) |
 | `defaultPause` | Seconds to hold when the message is fully visible (default 3) |
 | `transparent` | `true` for transparent background with system text color (default `true`) |
 | `transparentColor` | Base color in transparent mode: `auto` is adaptive — macOS tints it for light/dark and all colors are ignored. Any other color becomes the base that `\c[…]` can override per message. Also in the menu under **Color** |
+| `style` | `pill` for the pill style. Leave it out for the classic full-height strip. Also in the menu under **Pill** |
 | `milanPort` | Milan HTTP port for `milan://` URL forwarding (default 8080) |
 | `customChars` | Extra glyphs as 6-column bitmaps (see below) |
+
+### Pill style
+
+With `"style": "pill"` the display is a black capsule 22 pt high, the height macOS gives a menu bar item. The LEDs sit on a finer grid (2 pt instead of 3 pt) so all eight rows fit inside. At rest the pill shows the arrow, followed by the number of unseen recent messages if there are any. For a message it grows to the left in 0.3 s, and it shrinks back when no other message is waiting. The **Color** menu sets the LED color. *Adaptive* uses `defaultColor`, because the black background leaves nothing for macOS to tint.
+
+The status items to the left move while the pill opens and closes. macOS updates their positions a moment after the width changes, so the pill may jump briefly.
 
 ### Milan URL scheme
 
