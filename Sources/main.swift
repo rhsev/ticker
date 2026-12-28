@@ -45,6 +45,36 @@ if CommandLine.arguments.count > 1 {
         cliSend(msg); exit(0)
     }
 
+    // --begin NAME [--color C] [--for 30m] / --state NAME running|waiting / --end NAME [--ok|--fail]
+    let activityFlags = [("--begin", MessageKind.begin), ("--state", .state), ("--end", .end)]
+    for (flag, kind) in activityFlags {
+        guard let name = value(for: [flag]) else { continue }
+        var state: String?
+        switch kind {
+        case .state:
+            guard let i = args.firstIndex(of: flag), i + 2 < args.count,
+                  ["running", "waiting"].contains(args[i + 2]) else {
+                fputs("ticker --state NAME running|waiting\n", stderr); exit(1)
+            }
+            state = args[i + 2]
+        case .end:
+            state = has(["--fail"]) ? "fail" : "ok"
+        default:
+            break
+        }
+        var lifetime: Double?
+        if let f = value(for: ["--for"]) {
+            guard let secs = parseLifetime(f) else {
+                fputs("ticker: --for takes a duration such as 90s, 30m or 2h\n", stderr); exit(1)
+            }
+            lifetime = secs
+        }
+        let msg = TickerMessage(kind: kind, text: "", priority: .normal, duration: 0,
+                                onClickCommand: nil, width: nil, name: name, state: state,
+                                color: value(for: ["--color"]), lifetime: lifetime)
+        cliSend(msg); exit(0)
+    }
+
     // --width
     if let w = width, text == nil {
         let msg = TickerMessage(kind: .setWidth, text: "", priority: .normal,
@@ -62,6 +92,9 @@ if CommandLine.arguments.count > 1 {
           ticker --standby-urgent TEXT --duration N
           ticker --standby-very-urgent TEXT --duration N
           ticker --width N
+          ticker --begin NAME [--color C] [--for 30m]
+          ticker --state NAME running|waiting
+          ticker --end NAME [--ok | --fail]
           ticker --clear
           ticker --status
           ticker --quit

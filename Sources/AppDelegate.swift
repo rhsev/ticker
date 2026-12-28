@@ -49,6 +49,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Recent messages and badge
     private let recent = RecentLog()
+    private let activities = ActivityBoard()
     private var expiryTimer: Timer?
 
     // ── Setup ──────────────────────────────────────────────────────────────────
@@ -174,6 +175,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(recentItem)
         menu.addItem(.separator())
 
+        activities.prune()
+        if !activities.isEmpty {
+            for a in activities.items {
+                let mins  = Int(Date().timeIntervalSince(a.started) / 60)
+                let item  = NSMenuItem(title: "\(a.name) · \(a.state.rawValue), \(mins) min",
+                                       action: #selector(removeActivity(_:)), keyEquivalent: "")
+                item.target            = self
+                item.representedObject = a.name
+                item.toolTip           = "Click to remove"
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+        }
+
         // Ticker-Steuerung (nur wenn aktiv)
         if config.tickerEnabled {
             let ci = NSMenuItem(title: "Clear queue", action: #selector(clearQueue), keyEquivalent: "")
@@ -244,6 +259,50 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(item)
         }
         return menu
+    }
+
+    @objc private func removeActivity(_ sender: NSMenuItem) {
+        guard let name = sender.representedObject as? String else { return }
+        activities.remove(name)
+        idleRendered = false
+        if isIdle { setIdle() }
+    }
+
+    // ── Activities ─────────────────────────────────────────────────────────────
+
+    private func handleActivity(_ msg: TickerMessage) -> String {
+        guard let name = msg.name, !name.isEmpty else { return "error" }
+        let color = msg.color.flatMap { LEDColor(rawValue: $0.lowercased()) }
+        switch msg.kind {
+        case .begin:
+            activities.begin(name, color: color, lifetime: msg.lifetime)
+        case .state:
+            activities.set(name, state: ActivityState(rawValue: msg.state ?? "") ?? .running,
+                           color: color)
+        case .end:
+            let failed = msg.state == "fail"
+            activities.set(name, state: failed ? .fail : .ok, color: color)
+            if failed { recent.add("\(name) failed"); refreshBadge() }
+        default:
+            break
+        }
+        idleRendered = false
+        if isIdle { drawIdle() }
+        startTimer()
+        return "ok"
+    }
+
+    /// One animation frame while idle. Returns false when nothing is left to animate.
+    private func animateActivities() -> Bool {
+        let timedOut = activities.prune()
+        if !timedOut.isEmpty {
+            for a in timedOut { recent.add("\(a.name) timed out") }
+            refreshBadge()
+        }
+        guard !activities.isEmpty else { return false }
+        drawIdle()
+        idleRendered = false        // the next setIdle must draw again
+        return true
     }
 
     @objc private func copyRecent(_ sender: NSMenuItem) {
@@ -433,6 +492,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .clearQueue:
             clearAllMessages()
             return "ok"
+        case .begin, .state, .end:
+            return handleActivity(msg)
         case .scroll, .standby:
             break
         case .getStatus, .quit:
@@ -482,7 +543,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         queueLock.lock()
         let count = queue.count
         queueLock.unlock()
-        return "{\"phase\":\"\(phaseName)\",\"queue\":\(count)}"
+        return "{\"phase\":\"\(phaseName)\",\"queue\":\(count),\"activities\":\(activities.items.count)}"
     }
 
     // ── Timer-Tick (Main-Thread) ───────────────────────────────────────────────
@@ -500,6 +561,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard let msg = dequeueNext() else {
                 pillOpen = false
+                if animateActivities() { return }
                 setIdle(); stopTimer(); return
             }
             beginMessage(msg)
@@ -647,7 +709,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             showStandby(msg)
             phase = .standby(until: Date().addingTimeInterval(msg.duration))
 
-        case .setWidth, .clearQueue, .getStatus, .quit:
+        case .setWidth, .clearQueue, .getStatus, .quit, .begin, .state, .end:
             break
         }
     }
@@ -707,10 +769,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setIdle() {
         guard !idleRendered else { return }
         idleRendered = true
+        drawIdle()
+    }
+
+    /// The idle icon; a running activity takes the place of the arrow.
+    private func drawIdle() {
+        let lead = activities.shown.map { activityColumns($0, base: baseColor()) }
         if renderPill {
-            setImage(renderPillIdle(color: baseColor(), count: recent.unseenCount))
+            setImage(renderPillIdle(color: baseColor(), count: recent.unseenCount, lead: lead))
         } else {
-            setImage(renderIdleIcon(color: currentIdleColor(), badge: recent.hasUnseen))
+            setImage(renderIdleIcon(color: currentIdleColor(), badge: recent.hasUnseen, lead: lead))
         }
     }
 

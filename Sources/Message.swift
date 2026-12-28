@@ -2,8 +2,8 @@ import Foundation
 
 // ── Typen ──────────────────────────────────────────────────────────────────────
 
-enum LEDColor: String, Codable {
-    case amber, green, red, white, yellow, black
+enum LEDColor: String, Codable, CaseIterable {
+    case amber, green, red, white, yellow, black, blue
 
     static func from(_ s: String) -> LEDColor {
         LEDColor(rawValue: s.lowercased()) ?? .amber
@@ -19,6 +19,7 @@ enum MessageKind: String, Codable {
     case clearQueue = "clear_queue"
     case getStatus  = "get_status"
     case quit
+    case begin, state, end          // activities
 }
 
 enum PauseKind {
@@ -34,6 +35,11 @@ struct TickerMessage {
     let onClickCommand: String?
     let width:          Int?        // setWidth only
     var recentID:       UUID? = nil // entry in the recent list, set on receipt
+    // Activities
+    var name:           String? = nil
+    var state:          String? = nil   // running, waiting; for end: ok, fail
+    var color:          String? = nil
+    var lifetime:       Double? = nil   // seconds
 }
 
 // ── Scroll-Stream ──────────────────────────────────────────────────────────────
@@ -41,6 +47,15 @@ struct TickerMessage {
 struct ColoredColumn {
     let value: UInt8
     let color: LEDColor
+    // Brightness per row (0…255, top row first). When set it replaces the
+    // on/off bits in `value`; used by the activity animations.
+    var levels: [UInt8]? = nil
+
+    /// Brightness of one row, 0…255.
+    func level(_ row: Int) -> Int {
+        if let l = levels { return row < l.count ? Int(l[row]) : 0 }
+        return (value & (1 << row)) != 0 ? 255 : 0
+    }
 }
 
 struct PauseMarker {
@@ -152,6 +167,10 @@ struct SocketMessage: Codable {
     var duration:  Double?
     var on_click:  String?
     var width:     Int?
+    var name:      String?
+    var state:     String?
+    var color:     String?
+    var lifetime:  Double?
 }
 
 func decodeSocketMessage(_ raw: String) -> TickerMessage? {
@@ -168,7 +187,11 @@ func decodeSocketMessage(_ raw: String) -> TickerMessage? {
         priority:       priority,
         duration:       m.duration ?? 5,
         onClickCommand: m.on_click,
-        width:          m.width
+        width:          m.width,
+        name:           m.name,
+        state:          m.state,
+        color:          m.color,
+        lifetime:       m.lifetime
     )
 }
 
@@ -179,6 +202,10 @@ func encodeSocketMessage(_ msg: TickerMessage) -> String {
     m.duration   = msg.kind == .standby ? msg.duration : nil
     m.on_click   = msg.onClickCommand
     m.width      = msg.width
+    m.name       = msg.name
+    m.state      = msg.state
+    m.color      = msg.color
+    m.lifetime   = msg.lifetime
     let data     = try? JSONEncoder().encode(m)
     return data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
 }

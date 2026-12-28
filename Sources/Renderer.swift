@@ -22,6 +22,7 @@ func nsColor(_ c: LEDColor) -> NSColor {
     case .white:  return NSColor(red: 1.0,  green: 1.0,  blue: 1.0,  alpha: 1)
     case .yellow: return NSColor(red: 1.0,  green: 0.9,  blue: 0.0,  alpha: 1)
     case .black:  return NSColor(red: 0.0,  green: 0.0,  blue: 0.0,  alpha: 1)
+    case .blue:   return NSColor(red: 0.25, green: 0.4,  blue: 1.0,  alpha: 1)
     }
 }
 
@@ -56,7 +57,7 @@ private func packed(_ c: NSColor) -> UInt32 {
 
 private let packedOn: [LEDColor: UInt32] = {
     var t = [LEDColor: UInt32]()
-    for c in [LEDColor.amber, .green, .red, .white, .yellow, .black] { t[c] = packed(nsColor(c)) }
+    for c in LEDColor.allCases { t[c] = packed(nsColor(c)) }
     return t
 }()
 
@@ -64,6 +65,28 @@ private let packedOff        = packed(colorOff)
 private let packedBlack      = packed(.black)
 private let packedTemplate: UInt32 = 0xFF00_0000   // Schwarz, deckend — Template nutzt nur Alpha
 private let packedClear:    UInt32 = 0
+
+/// Blends two opaque pixels: level 0 gives `off`, 255 gives `on`.
+private func mix(_ off: UInt32, _ on: UInt32, _ level: Int) -> UInt32 {
+    if level >= 255 { return on }
+    if level <= 0   { return off }
+    var out: UInt32 = 0xFF00_0000
+    for shift in [0, 8, 16] as [UInt32] {
+        let a = Int((off >> shift) & 0xFF), b = Int((on >> shift) & 0xFF)
+        out |= UInt32(a + (b - a) * level / 255) << shift
+    }
+    return out
+}
+
+/// Scales a pixel to `level` as premultiplied alpha (for transparent styles).
+private func fade(_ v: UInt32, _ level: Int) -> UInt32 {
+    if level >= 255 { return v }
+    var out = UInt32(level) << 24
+    for shift in [0, 8, 16] as [UInt32] {
+        out |= UInt32(Int((v >> shift) & 0xFF) * level / 255) << shift
+    }
+    return out
+}
 
 // ── Hilfsfunktionen ────────────────────────────────────────────────────────────
 
@@ -120,14 +143,14 @@ private func renderFrame(columns: [ColoredColumn], offset: Int, visibleCols: Int
         let col = columns[si]
         let x0  = (paddingH + ci * colW) * s
         for bit in 0..<ledRows {
-            let on = (col.value & (1 << bit)) != 0
+            let lvl = col.level(bit)
             let v: UInt32
             if renderTransparent {
-                guard on else { continue }          // unbeleuchtete Punkte bleiben transparent
-                v = renderColoredTransparent ? (packedOn[col.color] ?? packedTemplate)
-                                             : packedTemplate
+                guard lvl > 0 else { continue }     // unbeleuchtete Punkte bleiben transparent
+                v = fade(renderColoredTransparent ? (packedOn[col.color] ?? packedTemplate)
+                                                  : packedTemplate, lvl)
             } else {
-                v = on ? (packedOn[col.color] ?? packedTemplate) : packedOff
+                v = mix(packedOff, packedOn[col.color] ?? packedTemplate, lvl)
             }
             let y0 = (yPad + bit * rowH) * s
             for dy in 0..<dot {
@@ -163,9 +186,10 @@ func renderScrollFrame(columns: [ColoredColumn], offset: Int,
 // With a badge, two more LED columns follow after a gap and light a 2×2 dot in
 // the top rows: there are unseen recent messages.
 
-func renderIdleIcon(color: LEDColor, badge: Bool = false, badgeColor: LEDColor = .red) -> NSImage {
+func renderIdleIcon(color: LEDColor, badge: Bool = false, badgeColor: LEDColor = .red,
+                    lead: [ColoredColumn]? = nil) -> NSImage {
     let glyph = FONT[Character("<")] ?? Array(repeating: 0, count: 5)
-    var cols  = glyph.prefix(5).map { ColoredColumn(value: $0, color: color) }
+    var cols  = lead ?? glyph.prefix(5).map { ColoredColumn(value: $0, color: color) }
     if badge {
         cols.append(ColoredColumn(value: 0, color: color))
         cols += Array(repeating: ColoredColumn(value: 0x03, color: badgeColor), count: 2)
@@ -292,9 +316,9 @@ func renderPillFrame(columns: [ColoredColumn], offset: Int, visibleCols: Int,
         guard x0 >= g.padX, x0 + g.dot <= pw - g.padX else { continue }
         let col = columns[si]
         for bit in 0..<ledRows {
-            let on = !blank && (col.value & (1 << bit)) != 0
-            let v  = on ? (packedOn[col.color] ?? packedTemplate)
-                        : (packedOnDim[col.color] ?? packedOff)
+            let v  = mix(packedOnDim[col.color] ?? packedOff,
+                         packedOn[col.color] ?? packedTemplate,
+                         blank ? 0 : col.level(bit))
             let y0 = g.padY + bit * g.pitch
             for dy in 0..<g.dot {
                 let row = (y0 + dy) * pw + x0
@@ -310,13 +334,16 @@ func renderPillFrame(columns: [ColoredColumn], offset: Int, visibleCols: Int,
 }
 
 /// Idle pill: the LED `<`, followed by the number of unseen messages if any.
-func renderPillIdle(color: LEDColor, count: Int, countColor: LEDColor = .white) -> NSImage {
-    let cols = pillIdleColumns(color: color, count: count, countColor: countColor)
+func renderPillIdle(color: LEDColor, count: Int, countColor: LEDColor = .white,
+                    lead: [ColoredColumn]? = nil) -> NSImage {
+    let cols = pillIdleColumns(color: color, count: count, countColor: countColor, lead: lead)
     return renderPillFrame(columns: cols, offset: 0, visibleCols: cols.count, widthCols: cols.count)
 }
 
-func pillIdleColumns(color: LEDColor, count: Int, countColor: LEDColor = .white) -> [ColoredColumn] {
-    var cols = (FONT[Character("<")] ?? []).prefix(5).map { ColoredColumn(value: $0, color: color) }
+/// `lead` replaces the arrow, e.g. with an activity animation.
+func pillIdleColumns(color: LEDColor, count: Int, countColor: LEDColor = .white,
+                     lead: [ColoredColumn]? = nil) -> [ColoredColumn] {
+    var cols = lead ?? (FONT[Character("<")] ?? []).prefix(5).map { ColoredColumn(value: $0, color: color) }
     if count > 0 {
         cols.append(ColoredColumn(value: 0, color: color))
         cols.append(ColoredColumn(value: 0, color: color))
