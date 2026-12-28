@@ -335,7 +335,3 @@ bash build-app.sh
 Requires Xcode Command Line Tools (`xcode-select --install`).
 
 `release.sh` builds the signed and notarized archive for a release. It needs an Apple Developer membership.
-
----
-
-*Part of a family of plain-text tools — the [profile page](https://github.com/rhsev) has the map.*
