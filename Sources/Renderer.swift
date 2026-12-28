@@ -188,3 +188,143 @@ func renderStandbyFrame(text: String, displayWidth: Int,
     let clipped = Array(stream.columns.prefix(visCols(displayWidth: displayWidth)))
     return renderScrollFrame(columns: clipped, offset: 0, displayWidth: displayWidth)
 }
+
+// ── Pill style ─────────────────────────────────────────────────────────────────
+//
+// A black capsule that leaves the menu bar visible above and below it, like the
+// system's Live Activity pill. The LEDs sit on a finer grid than the classic
+// style (2 pt pitch instead of 3 pt) so all eight rows fit inside the capsule.
+// Everything is computed in pixels so the grid stays sharp at any scale.
+
+var renderPill = false
+
+let pillHeight   = 22    // points, the status bar's own height
+let pillPadX     = 7     // points between the cap and the first LED column
+
+private struct PillGeometry {
+    let s:      Int
+    let pitch:  Int      // pixels from one LED to the next
+    let dot:    Int      // LED edge in pixels
+    let padX:   Int
+    let padY:   Int
+    let height: Int      // pixels
+
+    init(scale: Int) {
+        s      = max(1, scale)
+        pitch  = 2 * s
+        dot    = s >= 2 ? pitch - 1 : 1
+        height = pillHeight * s
+        let matrix = ledRows * pitch - (pitch - dot)
+        // The font never lights the bottom row, so the text needs one pitch
+        // more room above than the matrix does to look centred.
+        padY   = (height - matrix + pitch) / 2
+        padX   = pillPadX * s
+    }
+
+    func width(columns: Int) -> Int {
+        let content = columns > 0 ? columns * pitch - (pitch - dot) : 0
+        let w = padX * 2 + content
+        return max(w, height)          // never narrower than a circle
+    }
+}
+
+/// Width in points of a pill that shows `columns` LED columns.
+func pillWidth(columns: Int) -> Double {
+    let g = PillGeometry(scale: renderScale)
+    return Double(g.width(columns: columns)) / Double(g.s)
+}
+
+private func dimmed(_ v: UInt32, _ f: Double) -> UInt32 {
+    let r = UInt32(Double(v & 0xFF) * f)
+    let g = UInt32(Double((v >> 8) & 0xFF) * f)
+    let b = UInt32(Double((v >> 16) & 0xFF) * f)
+    return r | (g << 8) | (b << 16) | (0xFF << 24)
+}
+
+private let packedOnDim: [LEDColor: UInt32] = {
+    var t = [LEDColor: UInt32]()
+    for (c, v) in packedOn { t[c] = c == .black ? packed(NSColor(white: 0.12, alpha: 1)) : dimmed(v, 0.14) }
+    return t
+}()
+
+/// Renders a pill. `columns` are drawn from `offset`, `visibleCols` wide;
+/// `widthCols` sets the capsule width (it may differ while opening or closing,
+/// then the LED area is clipped to the capsule and right-aligned).
+func renderPillFrame(columns: [ColoredColumn], offset: Int, visibleCols: Int,
+                     widthCols: Int, blank: Bool = false) -> NSImage {
+    let g    = PillGeometry(scale: renderScale)
+    let pw   = g.width(columns: widthCols)
+    let ph   = g.height
+    let size = NSSize(width: Double(pw) / Double(g.s), height: Double(ph) / Double(g.s))
+
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                     pixelsWide: pw, pixelsHigh: ph,
+                                     bitsPerSample: 8, samplesPerPixel: 4,
+                                     hasAlpha: true, isPlanar: false,
+                                     colorSpaceName: .deviceRGB,
+                                     bytesPerRow: pw * 4, bitsPerPixel: 32),
+          let base = rep.bitmapData
+    else { return NSImage(size: size) }
+    let px = UnsafeMutableRawPointer(base).bindMemory(to: UInt32.self, capacity: pw * ph)
+
+    // Capsule: black, edges antialiased by pixel coverage (premultiplied, so
+    // black with alpha a is just the alpha byte).
+    let r  = Double(ph) / 2
+    for y in 0..<ph {
+        let cy = Double(y) + 0.5
+        for x in 0..<pw {
+            let cx = Double(x) + 0.5
+            let nx = min(max(cx, r), Double(pw) - r)          // nearest point on the spine
+            let d  = ((cx - nx) * (cx - nx) + (cy - r) * (cy - r)).squareRoot()
+            let a  = min(1, max(0, r - d + 0.5))
+            px[y * pw + x] = UInt32(a * 255 + 0.5) << 24
+        }
+    }
+
+    // LEDs, right-aligned inside the capsule
+    let areaW   = pw - 2 * g.padX
+    let fullW   = visibleCols * g.pitch - (g.pitch - g.dot)
+    let shift   = fullW - areaW                               // > 0 while the pill is narrower
+    for ci in 0..<visibleCols {
+        let si = offset + ci
+        guard si >= 0, si < columns.count else { break }
+        let x0 = g.padX + ci * g.pitch - max(0, shift)
+        guard x0 >= g.padX, x0 + g.dot <= pw - g.padX else { continue }
+        let col = columns[si]
+        for bit in 0..<ledRows {
+            let on = !blank && (col.value & (1 << bit)) != 0
+            let v  = on ? (packedOn[col.color] ?? packedTemplate)
+                        : (packedOnDim[col.color] ?? packedOff)
+            let y0 = g.padY + bit * g.pitch
+            for dy in 0..<g.dot {
+                let row = (y0 + dy) * pw + x0
+                for dx in 0..<g.dot { px[row + dx] = v }
+            }
+        }
+    }
+
+    rep.size = size
+    let img = NSImage(size: size)
+    img.addRepresentation(rep)
+    return img
+}
+
+/// Idle pill: the LED `<`, followed by the number of unseen messages if any.
+func renderPillIdle(color: LEDColor, count: Int, countColor: LEDColor = .white) -> NSImage {
+    let cols = pillIdleColumns(color: color, count: count, countColor: countColor)
+    return renderPillFrame(columns: cols, offset: 0, visibleCols: cols.count, widthCols: cols.count)
+}
+
+func pillIdleColumns(color: LEDColor, count: Int, countColor: LEDColor = .white) -> [ColoredColumn] {
+    var cols = (FONT[Character("<")] ?? []).prefix(5).map { ColoredColumn(value: $0, color: color) }
+    if count > 0 {
+        cols.append(ColoredColumn(value: 0, color: color))
+        cols.append(ColoredColumn(value: 0, color: color))
+        let digits = count > 99 ? "99" : String(count)
+        for (i, ch) in digits.enumerated() {
+            if i > 0 { cols.append(ColoredColumn(value: 0, color: countColor)) }
+            cols += (FONT[ch] ?? []).prefix(5).map { ColoredColumn(value: $0, color: countColor) }
+        }
+    }
+    return cols
+}

@@ -13,7 +13,11 @@ private enum Phase {
     case stickyWait(cmd: String?)               // wartet auf Klick
     case defaultPause(until: Date)              // End-of-message Pause
     case standby(until: Date)                   // Standby-Text
+    case opening(step: Int, msg: TickerMessage) // pill grows to the left, then shows msg
+    case closing(step: Int)                     // pill shrinks back to the idle size
 }
+
+private let pillSteps = 6   // ticks for opening or closing the pill
 
 // ── App Delegate ───────────────────────────────────────────────────────────────
 
@@ -30,6 +34,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var phase: Phase = .idle
     private var userPaused = false
     private var idleRendered = false
+    private var pillOpen = false        // pill is at message width
 
     // Aktuelle Scroll-Animation
     private var canvas:      [ColoredColumn] = []
@@ -57,6 +62,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         displayWidth     = config.defaultWidth
         renderTransparent = config.transparent
+        renderPill        = config.style == "pill"
         applyTint()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -87,6 +93,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Grundfarbe einer Nachricht. Im gefärbten Transparentmodus gilt die im Menü
     /// gewählte Farbe; \c[…] im Text überschreibt sie danach spaltenweise.
     private func baseColor() -> LEDColor {
+        if renderPill { return tintColor ?? LEDColor.from(config.defaultColor) }
         if renderColoredTransparent, let tint = tintColor { return tint }
         return LEDColor.from(config.defaultColor)
     }
@@ -182,12 +189,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Farbe (nur im Transparentmodus — opak gilt defaultColor aus der Config)
-        if config.transparent {
+        if config.transparent || renderPill {
             let colorItem = NSMenuItem(title: "Color", action: nil, keyEquivalent: "")
             colorItem.submenu = buildColorMenu()
             menu.addItem(colorItem)
             menu.addItem(.separator())
         }
+
+        let pillItem = NSMenuItem(title: "Pill", action: #selector(togglePill), keyEquivalent: "")
+        pillItem.target = self
+        pillItem.state  = renderPill ? .on : .off
+        menu.addItem(pillItem)
 
         // Ticker-Toggle
         let tickerItem = NSMenuItem(title: "Ticker", action: #selector(toggleTickerEnabled),
@@ -308,11 +320,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             setIdle()
 
         case .standby:
-            if let msg = currentMsg {
-                setImage(renderStandbyFrame(text: msg.text, displayWidth: displayWidth,
-                                            defaultColor: baseColor(),
-                                            customChars: config.customChars))
-            }
+            if let msg = currentMsg { showStandby(msg) }
 
         default:
             guard let msg = currentMsg, msg.kind == .scroll, !canvas.isEmpty else { break }
@@ -331,6 +339,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func togglePill() {
+        renderPill   = !renderPill
+        config.style = renderPill ? "pill" : nil
+        saveConfig(config)
+        switch phase {
+        case .opening(_, let msg):
+            startMessage(msg)       // skip the animation, show the message
+        case .closing:
+            phase = .idle
+        default:
+            break
+        }
+        pillOpen = renderPill && !isIdle
+        refreshDisplay()
+    }
+
+    private var isIdle: Bool {
+        if case .idle = phase { return true }
+        return false
+    }
+
     @objc private func toggleTickerEnabled() {
         config.tickerEnabled.toggle()
         saveConfig(config)
@@ -347,6 +376,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         queueLock.lock(); queue.removeAll(); queueLock.unlock()
         interrupted = nil
         currentMsg  = nil
+        pillOpen    = false
         phase = .idle
         setIdle()
         stopTimer()
@@ -424,10 +454,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             switch phase {
             case .scrolling, .pauseInStream, .defaultPause:
                 interrupted = currentMsg
+            case .opening(_, let waiting):
+                interrupted = waiting
             default:
                 break
             }
-            startMessage(msg)
+            beginMessage(msg)
         }
         startTimer()
         return "ok"
@@ -444,6 +476,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .defaultPause:            phaseName = "scrolling"
         case .stickyBlink, .stickyWait: phaseName = "sticky"
         case .standby:                 phaseName = "standby"
+        case .opening:                 phaseName = "scrolling"
+        case .closing:                 phaseName = "idle"
         }
         queueLock.lock()
         let count = queue.count
@@ -461,13 +495,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .idle:
             if let saved = interrupted {
                 interrupted = nil
-                startMessage(saved)
+                beginMessage(saved)
                 return
             }
             guard let msg = dequeueNext() else {
+                pillOpen = false
                 setIdle(); stopTimer(); return
             }
-            startMessage(msg)
+            beginMessage(msg)
 
         case .scrolling:
             let vc = visCols(displayWidth: displayWidth)
@@ -481,8 +516,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Ende erst nach dem Pause-Check prüfen, sonst geht ein Marker
             // am Nachrichtenende verloren
             if canvas.count <= vc || scrollOffset >= canvas.count - vc {
-                phase = .idle
-                setIdle()
+                finishMessage()
                 return
             }
 
@@ -519,10 +553,68 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         case .standby(let until):
             if Date() >= until {
+                finishMessage()
+            }
+
+        case .opening(let step, let msg):
+            let next = step + 1
+            if next >= pillSteps {
+                pillOpen = true
+                startMessage(msg)
+            } else {
+                showPillTransition(step: next, opening: true)
+                phase = .opening(step: next, msg: msg)
+            }
+
+        case .closing(let step):
+            let next = step + 1
+            if next >= pillSteps {
+                pillOpen = false
                 phase = .idle
                 setIdle()
+            } else {
+                showPillTransition(step: next, opening: false)
+                phase = .closing(step: next)
             }
         }
+    }
+
+    // ── Pill opening and closing ───────────────────────────────────────────────
+
+    /// Starts a message; a closed pill opens first.
+    private func beginMessage(_ msg: TickerMessage) {
+        if renderPill && !pillOpen {
+            idleRendered = false
+            currentMsg   = nil
+            showPillTransition(step: 0, opening: true)
+            phase = .opening(step: 0, msg: msg)
+        } else {
+            startMessage(msg)
+        }
+    }
+
+    /// End of a message. The pill stays open when another one is waiting.
+    private func finishMessage() {
+        queueLock.lock(); let waiting = !queue.isEmpty; queueLock.unlock()
+        if renderPill && pillOpen && !waiting && interrupted == nil {
+            showPillTransition(step: 0, opening: false)
+            phase = .closing(step: 0)
+        } else {
+            phase = .idle
+            if !renderPill { setIdle() }
+        }
+    }
+
+    /// An empty pill between idle width and message width, eased out.
+    private func showPillTransition(step: Int, opening: Bool) {
+        let idleCols = pillIdleColumns(color: baseColor(), count: recent.unseenCount).count
+        let fullCols = visCols(displayWidth: displayWidth)
+        let t        = Double(step + 1) / Double(pillSteps)
+        let eased    = 1 - (1 - t) * (1 - t)
+        let f        = opening ? eased : 1 - eased
+        let cols     = idleCols + Int((Double(fullCols - idleCols) * f).rounded())
+        let blank    = [ColoredColumn](repeating: ColoredColumn(value: 0, color: baseColor()), count: cols)
+        setImage(renderPillFrame(columns: blank, offset: 0, visibleCols: cols, widthCols: cols))
     }
 
     // ── Nachricht starten ──────────────────────────────────────────────────────
@@ -552,13 +644,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             showScrollFrame()
 
         case .standby:
-            let img = renderStandbyFrame(text: msg.text, displayWidth: displayWidth,
-                                         defaultColor: defColor, customChars: config.customChars)
-            setImage(img)
+            showStandby(msg)
             phase = .standby(until: Date().addingTimeInterval(msg.duration))
 
         case .setWidth, .clearQueue, .getStatus, .quit:
             break
+        }
+    }
+
+    private func showStandby(_ msg: TickerMessage) {
+        if renderPill {
+            let stream = buildScrollStream(text: msg.text, defaultColor: baseColor(),
+                                           onClickCommand: nil, customChars: config.customChars)
+            let vc   = visCols(displayWidth: displayWidth)
+            var cols = Array(stream.columns.prefix(vc))
+            cols += [ColoredColumn](repeating: ColoredColumn(value: 0, color: baseColor()),
+                                    count: vc - cols.count)
+            setImage(renderPillFrame(columns: cols, offset: 0, visibleCols: vc, widthCols: vc))
+        } else {
+            setImage(renderStandbyFrame(text: msg.text, displayWidth: displayWidth,
+                                        defaultColor: baseColor(), customChars: config.customChars))
         }
     }
 
@@ -583,6 +688,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // ── Darstellung ────────────────────────────────────────────────────────────
 
     private func showScrollFrame(blank: Bool = false) {
+        if renderPill {
+            let vc = visCols(displayWidth: displayWidth)
+            setImage(renderPillFrame(columns: canvas, offset: scrollOffset, visibleCols: vc,
+                                     widthCols: vc, blank: blank))
+            return
+        }
         let img = renderScrollFrame(columns: canvas, offset: scrollOffset,
                                      displayWidth: displayWidth, blank: blank)
         setImage(img)
@@ -596,7 +707,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setIdle() {
         guard !idleRendered else { return }
         idleRendered = true
-        setImage(renderIdleIcon(color: currentIdleColor(), badge: recent.hasUnseen))
+        if renderPill {
+            setImage(renderPillIdle(color: baseColor(), count: recent.unseenCount))
+        } else {
+            setImage(renderIdleIcon(color: currentIdleColor(), badge: recent.hasUnseen))
+        }
     }
 
     // ── Queue ──────────────────────────────────────────────────────────────────

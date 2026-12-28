@@ -46,6 +46,8 @@ final class RecentLog {
 
     var hasUnseen: Bool { entries.contains { !$0.seen } }
 
+    var unseenCount: Int { entries.reduce(0) { $0 + ($1.seen ? 0 : 1) } }
+
     /// When the oldest remaining entry expires, if any.
     var nextExpiry: Date? {
         entries.last.map { $0.date.addingTimeInterval(recentLifetime) }

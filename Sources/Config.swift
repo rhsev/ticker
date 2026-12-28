@@ -12,6 +12,10 @@ struct TickerConfig: Codable {
     // Farbe im Transparentmodus: "auto" überlässt sie der Menüleiste
     // (hell/dunkel), ein Farbname färbt die Punkte fest ein.
     var transparentColor:  String            = "auto"
+    // "pill" draws a rounded black capsule that opens to the left for a
+    // message; absent or anything else keeps the classic full-height strip.
+    // Optional, so configs written before it existed still decode.
+    var style:             String?
 
     // Milan HTTP port — used by the milan:// URL handler
     var milanPort: Int = 8080
