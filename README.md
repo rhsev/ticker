@@ -31,27 +31,28 @@ For a technical deep-dive see [TECHNICAL.md](TECHNICAL.md).
 ## Requirements
 
 - macOS 13 or later
-- Apple Silicon or Intel
+- Apple Silicon
 
 ---
 
 ## Installation
 
-Download `Ticker.app` from the [latest release](https://github.com/rhsev/ticker/releases/latest).
+With [Homebrew](https://brew.sh), which also installs the `ticker` command:
 
 ```bash
-# Remove quarantine
-xattr -dr com.apple.quarantine ~/Downloads/Ticker.app
-
-# Move to a permanent location
-mv ~/Downloads/Ticker.app ~/Applications/Ticker.app
-
-# Open once — registers the app with macOS
-open ~/Applications/Ticker.app
-
-# Optional: symlink the CLI binary
-ln -sf ~/Applications/Ticker.app/Contents/MacOS/ticker /usr/local/bin/ticker
+brew install --cask rhsev/tap/ticker
+open -a Ticker
 ```
+
+`brew upgrade` quits Ticker and leaves it closed. Open it again afterwards.
+
+Without Homebrew, download the ZIP from the [latest release](https://github.com/rhsev/ticker/releases/latest), unpack it, move `Ticker.app` to `/Applications` and open it. For the `ticker` command, add a link to a directory in your `PATH`:
+
+```bash
+sudo ln -sf /Applications/Ticker.app/Contents/MacOS/ticker /usr/local/bin/ticker
+```
+
+The app is signed with a Developer ID and notarized by Apple.
 
 The app runs as a menu bar accessory (no Dock icon). It creates a Unix domain socket
 at `/tmp/menubar_ticker.sock` and waits for commands.
@@ -332,6 +333,8 @@ bash build-app.sh
 ```
 
 Requires Xcode Command Line Tools (`xcode-select --install`).
+
+`release.sh` builds the signed and notarized archive for a release. It needs an Apple Developer membership.
 
 ---
 
